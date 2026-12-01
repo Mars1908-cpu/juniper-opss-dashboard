@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Juniper Ops{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Switches</h1>
+    <p class="muted">Daily checks at 9:00 AM &middot; uptime, alarms, NTP, hardware, BGP</p>
+  </div>
+  {% if not email_configured %}
+  <a href="/settings/email" class="pill-warning">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
+    Email not configured
+  </a>
+  {% endif %}
+</div>
+
+<section class="panel glow-panel">
+  <h2><span class="num-badge">+</span>{% if switches %}Add Another Switch{% else %}Add Your First Switch{% endif %}</h2>
+  <form method="post" action="/switches" class="form-grid">
+    <label>Name
+      <input type="text" name="name" placeholder="juniper1" required>
+    </label>
+    <label>Switch IP
+      <input type="text" name="host" placeholder="10.20.100.1" required>
+    </label>
+    <label>Port
+      <input type="number" name="port" value="22">
+    </label>
+    <label>Username
+      <input type="text" name="username" required>
+    </label>
+    <label>Password
+      <input type="password" name="password" required>
+    </label>
+    <button type="submit" class="btn-primary">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+      Add &amp; Check Now
+    </button>
+  </form>
+  <div class="demo-row">
+    <span class="muted small">Just want to see the dashboard in action?</span>
+    <form method="post" action="/switches/demo">
+      <button type="submit" class="btn-secondary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
+        Load Sample Data
+      </button>
+    </form>
+  </div>
+</section>
+
+<section>
+  <h2 class="section-title">Your Switches</h2>
+  {% if not switches %}
+    <div class="empty-state">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17V9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8"/><path d="M2 17h20"/></svg>
+      <p>No switches added yet. Add one above, or click "Load Sample Data" to see the dashboard populated with a simulated switch.</p>
+    </div>
+  {% else %}
+  <div class="switch-grid">
+    {% for sw in switches %}
+    <div class="switch-card">
+      <a href="/switches/{{ sw.id }}" class="switch-card-link">
+        <div class="switch-card-top">
+          <div class="switch-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17V9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8"/><path d="M2 17h20"/></svg>
+          </div>
+          {% if sw.latest %}
+            {% if sw.latest.status == 'success' and sw.issue_count == 0 %}
+              <span class="status-dot status-ok" title="Healthy"></span>
+            {% elif sw.latest.status == 'success' and sw.issue_count > 0 %}
+              <span class="status-dot status-warn" title="{{ sw.issue_count }} issue(s)"></span>
+            {% else %}
+              <span class="status-dot status-error" title="Collection error"></span>
+            {% endif %}
+          {% else %}
+            <span class="status-dot status-pending" title="Pending first check"></span>
+          {% endif %}
+        </div>
+        <div class="switch-card-name">{{ sw.name }} {% if sw.is_demo %}<span class="badge badge-demo">demo</span>{% endif %}</div>
+        <div class="switch-card-host">{{ sw.host }}:{{ sw.port }}</div>
+        {% if sw.latest %}
+          {% if sw.latest.status == 'success' %}
+            {% if sw.issue_count > 0 %}
+              <div class="badge badge-warn">{{ sw.issue_count }} issue(s)</div>
+            {% else %}
+              <div class="badge badge-success">all clear</div>
+            {% endif %}
+          {% else %}
+            <div class="badge badge-error">error</div>
+          {% endif %}
+          <div class="muted small">last checked {{ sw.latest.collected_at }} UTC</div>
+        {% else %}
+          <div class="badge badge-pending">pending first check</div>
+        {% endif %}
+      </a>
+      <form method="post" action="/switches/{{ sw.id }}/delete" onsubmit="return confirm('Remove {{ sw.name }} and all its history?');" class="inline-delete">
+        <button type="submit" class="link-danger">Remove</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% endblock %}

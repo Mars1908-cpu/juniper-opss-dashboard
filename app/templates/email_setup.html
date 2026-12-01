@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Email Settings - Juniper Ops{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Email Notifications</h1>
+    <p class="muted">Configure SMTP once &mdash; used for alert emails and the daily summary</p>
+  </div>
+  {% if configured %}
+    <span class="pill-success">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+      Configured
+    </span>
+  {% else %}
+    <span class="pill-warning">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
+      Not configured
+    </span>
+  {% endif %}
+</div>
+
+<section class="panel glow-panel">
+  <h2>SMTP Server</h2>
+  <form method="post" action="/settings/email" class="form-grid">
+    <label>SMTP Host
+      <input type="text" name="smtp_host" placeholder="smtp.gmail.com" value="{{ settings.smtp_host or '' }}" required>
+    </label>
+    <label>Port
+      <input type="number" name="smtp_port" value="{{ settings.smtp_port or 587 }}" required>
+    </label>
+    <label>Security
+      <select name="security">
+        <option value="starttls" {% if settings.security == 'starttls' or not settings.security %}selected{% endif %}>STARTTLS</option>
+        <option value="ssl" {% if settings.security == 'ssl' %}selected{% endif %}>SSL/TLS</option>
+        <option value="none" {% if settings.security == 'none' %}selected{% endif %}>None</option>
+      </select>
+    </label>
+    <label>SMTP Username
+      <input type="text" name="smtp_username" placeholder="alerts@example.com" value="{{ settings.smtp_username or '' }}">
+    </label>
+    <label>SMTP Password
+      <input type="password" name="smtp_password" placeholder="{% if settings.smtp_password_enc %}leave blank to keep current{% else %}password{% endif %}">
+    </label>
+    <label>From Address
+      <input type="text" name="from_address" placeholder="juniper-alerts@example.com" value="{{ settings.from_address or '' }}" required>
+    </label>
+    <label class="span-2">To Address(es)
+      <input type="text" name="to_addresses" placeholder="netops@example.com, oncall@example.com" value="{{ settings.to_addresses or '' }}" required>
+    </label>
+
+    <label class="checkbox-row span-2">
+      <input type="checkbox" name="send_alerts" {% if settings.send_alerts %}checked{% endif %}>
+      <span>Send an alert email immediately when an issue is detected (alarms active, BGP peer down, NTP unsynchronized)</span>
+    </label>
+    <label class="checkbox-row span-2">
+      <input type="checkbox" name="send_daily_summary" {% if settings.send_daily_summary is none or settings.send_daily_summary %}checked{% endif %}>
+      <span>Send a daily summary email after the 9:00 AM check across all switches</span>
+    </label>
+
+    <div class="span-2 button-row">
+      <button type="submit" class="btn-primary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+        Save Settings
+      </button>
+      <button type="button" id="send-test" class="btn-secondary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+        Send Test Email
+      </button>
+    </div>
+  </form>
+</section>
+
+<script src="/static/email-setup.js"></script>
+{% endblock %}

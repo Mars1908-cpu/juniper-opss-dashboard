@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ switch.name }} - Juniper Ops{% endblock %}
+{% block content %}
+
+<div class="dash-header">
+  <div class="dash-title">
+    <div class="switch-icon lg">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17V9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8"/><path d="M2 17h20"/></svg>
+    </div>
+    <div>
+      <h1>{{ switch.name }} {% if switch.is_demo %}<span class="badge badge-demo">demo</span>{% endif %}</h1>
+      <div class="muted">{{ switch.host }}:{{ switch.port }}</div>
+    </div>
+  </div>
+  <div class="dash-actions">
+    <button id="collect-now" class="btn-primary">
+      <svg id="collect-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      Execute Now
+    </button>
+    <a href="/switches" class="btn-secondary">Back to Switches</a>
+  </div>
+</div>
+
+{% if switch.is_demo %}
+<div class="status-banner info">
+  This is a demo switch with simulated data &mdash; no real device is ever contacted. "Execute Now" and the daily 9:00 AM job just generate another simulated data point. Remove it from the switch list whenever you're done.
+</div>
+{% endif %}
+
+<div id="status-banner" class="status-banner" style="display:none;"></div>
+<div id="issues-banner" class="status-banner error" style="display:none;"></div>
+
+<section class="stat-grid" id="stat-grid"></section>
+
+<section class="chart-grid">
+  <div class="chart-box"><h3>NTP Stratum</h3><canvas id="chart-stratum"></canvas></div>
+  <div class="chart-box"><h3>NTP Offset (ms)</h3><canvas id="chart-offset"></canvas></div>
+  <div class="chart-box"><h3>BGP Peers Established / Down</h3><canvas id="chart-bgp"></canvas></div>
+  <div class="chart-box"><h3>Chassis Alarm Count</h3><canvas id="chart-alarms"></canvas></div>
+</section>
+
+<section class="panel">
+  <h2>Active Chassis Alarms</h2>
+  <div id="alarms-box" class="pill-list">Loading...</div>
+</section>
+
+<section class="panel">
+  <h2>NTP Associations</h2>
+  <div class="table-wrap">
+    <table class="table" id="ntp-table">
+      <thead><tr><th></th><th>Remote</th><th>Ref ID</th><th>Stratum</th><th>Reach</th><th>Delay</th><th>Offset</th><th>Jitter</th></tr></thead>
+      <tbody><tr><td colspan="8" class="muted">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>BGP Summary</h2>
+  <div class="table-wrap">
+    <table class="table" id="bgp-table">
+      <thead><tr><th>Peer</th><th>AS</th><th>State</th></tr></thead>
+      <tbody><tr><td colspan="3" class="muted">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Chassis Hardware</h2>
+  <div class="table-wrap">
+    <table class="table" id="hardware-table">
+      <thead><tr><th>Item</th><th>Version</th><th>Part Number</th><th>Serial Number</th><th>Description</th></tr></thead>
+      <tbody><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Check History</h2>
+  <div class="table-wrap">
+    <table class="table" id="history-table">
+      <thead><tr><th>Checked At (UTC)</th><th>Status</th><th>Error</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script>
+  const switchId = {{ switch.id }};
+</script>
+<script src="/static/dashboard.js"></script>
+{% endblock %}

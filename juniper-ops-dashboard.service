@@ -1,0 +1,15 @@
+[Unit]
+Description=Juniper Ops Dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=appuser
+WorkingDirectory=/opt/juniper-opss-dashboard
+Environment="JOPS_HOME=/opt/juniper-opss-dashboard/data"
+ExecStart=/opt/juniper-opss-dashboard/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8001
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
