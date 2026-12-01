@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from datetime import datetime
 
@@ -9,12 +10,23 @@ logger = logging.getLogger("juniper_ops.collector")
 
 COMMANDS = {
     "uptime": "show system uptime",
+    "chassis_hardware": "show chassis hardware",
     "chassis_alarms": "show chassis alarms",
+    "system_alarms": "show system alarms",
+    "routing_engine": "show chassis routing-engine",
+    "chassis_environment": "show chassis environment",
+    "system_storage": "show system storage",
     "ntp_status": "show ntp status",
     "ntp_associations": "show ntp associations",
-    "chassis_hardware": "show chassis hardware",
+    "interfaces_terse": "show interfaces terse",
     "bgp_summary": "show bgp summary",
 }
+
+# Alert thresholds (override with environment variables if needed)
+STORAGE_WARN_PCT = int(os.environ.get("JOPS_STORAGE_WARN_PCT", "85"))
+RE_CPU_WARN_PCT = int(os.environ.get("JOPS_RE_CPU_WARN_PCT", "85"))
+RE_MEM_WARN_PCT = int(os.environ.get("JOPS_RE_MEM_WARN_PCT", "90"))
+RE_TEMP_WARN_C = int(os.environ.get("JOPS_RE_TEMP_WARN_C", "70"))
 
 
 class CollectionError(Exception):
@@ -35,7 +47,7 @@ def _connect(switch: dict):
 
 
 def collect_raw(switch: dict) -> dict:
-    """SSH into the switch and run the 6 configured show commands."""
+    """SSH into the switch and run the configured show commands."""
     raw = {}
     try:
         conn = _connect(switch)
@@ -49,7 +61,7 @@ def collect_raw(switch: dict) -> dict:
     try:
         for key, cmd in COMMANDS.items():
             try:
-                raw[key] = conn.send_command(cmd, read_timeout=30)
+                raw[key] = conn.send_command(cmd, read_timeout=60 if "interfaces" in cmd else 30)
             except Exception as e:
                 raw[key] = f"<error running '{cmd}': {e}>"
                 logger.warning("Command %s failed on %s: %s", cmd, switch["host"], e)
@@ -216,6 +228,132 @@ def parse_bgp_summary(text):
     }
 
 
+def parse_system_alarms(text):
+    """Same output layout as 'show chassis alarms'."""
+    return parse_chassis_alarms(text)
+
+
+def parse_routing_engine(text):
+    """Parses 'show chassis routing-engine' for one or more REs (Slot 0 / Slot 1)."""
+    text = text or ""
+    engines = []
+    chunks = re.split(r"^\s*Slot\s+(\d+):\s*$", text, flags=re.MULTILINE | re.IGNORECASE)
+    # chunks = [preamble, slot, body, slot, body, ...]
+    for i in range(1, len(chunks) - 1, 2):
+        slot, body = chunks[i], chunks[i + 1]
+        state = _search(r"Current state\s+(\S+)", body)
+        temp = _search(r"^\s*Temperature\s+(\d+)\s+degrees", body, flags=re.IGNORECASE | re.MULTILINE)
+        cpu_temp = _search(r"CPU temperature\s+(\d+)\s+degrees", body)
+        mem = _search(r"Memory utilization\s+(\d+)\s+percent", body)
+        dram = _search(r"DRAM\s+(\d+)\s*MB", body)
+        # Prefer the 1-minute CPU block; fall back to the first Idle line.
+        one_min = re.search(r"1 min CPU utilization:(.*?)(?:5 min CPU|15 min CPU|Start time|Model|$)", body, re.S | re.I)
+        idle = _search(r"Idle\s+(\d+)\s+percent", one_min.group(1)) if one_min else None
+        if idle is None:
+            idle = _search(r"Idle\s+(\d+)\s+percent", body)
+        load = _search(r"Load averages:.*?\n\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)", body, group=1, flags=re.S)
+        uptime = _search(r"^\s*Uptime\s+(.+)$", body, flags=re.IGNORECASE | re.MULTILINE)
+        reboot = _search(r"Last reboot reason\s+(.+)$", body, flags=re.IGNORECASE | re.MULTILINE)
+        engines.append({
+            "slot": int(slot),
+            "state": state,
+            "temp_c": int(temp) if temp else None,
+            "cpu_temp_c": int(cpu_temp) if cpu_temp else None,
+            "memory_pct": int(mem) if mem else None,
+            "dram_mb": int(dram) if dram else None,
+            "cpu_pct": (100 - int(idle)) if idle is not None else None,
+            "load_1m": float(load) if load else None,
+            "uptime": uptime.strip() if uptime else None,
+            "last_reboot_reason": reboot.strip() if reboot else None,
+        })
+    return {"engines": engines}
+
+
+ENV_ROW_RE = re.compile(r"^(Power|Temp|Fans?|Misc)\s+(.+?)\s{2,}(\S+)(?:\s{2,}(.*))?$")
+ENV_OK_STATES = {"ok", "absent", "present", "online", "empty"}
+
+
+def parse_chassis_environment(text):
+    text = text or ""
+    items = []
+    for line in text.splitlines():
+        m = ENV_ROW_RE.match(line.rstrip())
+        if not m:
+            continue
+        cls, name, status, measurement = m.groups()
+        items.append({
+            "class": cls,
+            "item": name.strip(),
+            "status": status,
+            "measurement": (measurement or "").strip(),
+            "ok": status.lower() in ENV_OK_STATES,
+        })
+    faults = [i for i in items if not i["ok"]]
+    return {"items": items, "fault_count": len(faults)}
+
+
+STORAGE_SKIP_MOUNT_RE = re.compile(r"^(/dev(/|$)|/packages/|/junos(/|$)|/proc|/sys|/\.mount/(packages|jbundle|junos))")
+STORAGE_SKIP_FS_RE = re.compile(r"^(devfs|procfs|fdescfs|tmpfs$|mfs:)")
+
+
+def parse_system_storage(text):
+    text = text or ""
+    filesystems = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 6 or not parts[4].endswith("%"):
+            continue
+        fs, size, used, avail, cap, mount = parts[0], parts[1], parts[2], parts[3], parts[4], " ".join(parts[5:])
+        try:
+            cap_pct = int(cap.rstrip("%"))
+        except ValueError:
+            continue
+        ignored = bool(STORAGE_SKIP_FS_RE.match(fs) or STORAGE_SKIP_MOUNT_RE.match(mount))
+        filesystems.append({
+            "filesystem": fs, "size": size, "used": used, "avail": avail,
+            "capacity_pct": cap_pct, "mount": mount, "ignored": ignored,
+        })
+    considered = [f for f in filesystems if not f["ignored"]]
+    return {
+        "filesystems": filesystems,
+        "max_capacity_pct": max((f["capacity_pct"] for f in considered), default=None),
+    }
+
+
+IFACE_PHY_RE = re.compile(r"^(\S+)\s+(up|down)\s+(up|down)\s*$", re.IGNORECASE)
+IFACE_PHY_PREFIXES = ("ge-", "xe-", "et-", "mge-", "ae", "fxp", "em", "me", "irb", "vme", "reth", "fab")
+
+
+def parse_interfaces_terse(text):
+    """Physical interfaces only (units like ge-0/0/0.0 are skipped); records
+    admin/link state plus the first IPv4 address seen on any logical unit."""
+    text = text or ""
+    interfaces = []
+    current = None
+    for line in text.splitlines():
+        m = IFACE_PHY_RE.match(line.strip()) if line and not line[0].isspace() else None
+        if m and "." not in m.group(1) and m.group(1).startswith(IFACE_PHY_PREFIXES):
+            current = {"name": m.group(1), "admin": m.group(2).lower(), "link": m.group(3).lower(), "ip": ""}
+            interfaces.append(current)
+            continue
+        # logical unit line: pick up inet address for the parent interface
+        lm = re.match(r"^(\S+)\.\d+\s+(?:up|down)\s+(?:up|down)\s+inet\s+(\S+)", line)
+        if lm:
+            for itf in interfaces:
+                if itf["name"] == lm.group(1) and not itf["ip"]:
+                    itf["ip"] = lm.group(2)
+    up = sum(1 for i in interfaces if i["admin"] == "up" and i["link"] == "up")
+    admin_down = sum(1 for i in interfaces if i["admin"] == "down")
+    link_down = sum(1 for i in interfaces if i["admin"] == "up" and i["link"] == "down")
+    return {
+        "total": len(interfaces),
+        "up": up,
+        "link_down": link_down,
+        "admin_down": admin_down,
+        "interfaces": interfaces,
+    }
+
+
 def evaluate_issues(summary: dict) -> list:
     """Return a list of human-readable issue strings for alert emails."""
     issues = []
@@ -235,6 +373,33 @@ def evaluate_issues(summary: dict) -> list:
         else:
             issues.append(f"{bgp['peers_down']} BGP peer(s) down")
 
+    sys_alarms = summary.get("system_alarms", {})
+    if sys_alarms.get("alarm_count", 0) > 0:
+        issues.append(f"{sys_alarms['alarm_count']} system alarm(s) currently active")
+
+    for eng in summary.get("routing_engine", {}).get("engines", []):
+        tag = f"RE{eng['slot']}"
+        if eng.get("cpu_pct") is not None and eng["cpu_pct"] >= RE_CPU_WARN_PCT:
+            issues.append(f"{tag} CPU high: {eng['cpu_pct']}%")
+        if eng.get("memory_pct") is not None and eng["memory_pct"] >= RE_MEM_WARN_PCT:
+            issues.append(f"{tag} memory high: {eng['memory_pct']}%")
+        if eng.get("temp_c") is not None and eng["temp_c"] >= RE_TEMP_WARN_C:
+            issues.append(f"{tag} temperature high: {eng['temp_c']} C")
+
+    env = summary.get("chassis_environment", {})
+    for item in env.get("items", []):
+        if not item["ok"]:
+            issues.append(f"Environment fault: {item['class']} {item['item']} is {item['status']}")
+
+    for fs in summary.get("system_storage", {}).get("filesystems", []):
+        if not fs["ignored"] and fs["capacity_pct"] >= STORAGE_WARN_PCT:
+            issues.append(f"Storage {fs['mount']} at {fs['capacity_pct']}% ({fs['avail']} free)")
+
+    for itf in summary.get("interfaces_terse", {}).get("interfaces", []):
+        # Unused access ports are normally admin-up/link-down, so only alert on LAG bundles.
+        if itf["name"].startswith("ae") and itf["admin"] == "up" and itf["link"] == "down":
+            issues.append(f"Aggregated interface {itf['name']} is down")
+
     return issues
 
 
@@ -245,6 +410,11 @@ def parse_all(raw: dict):
     ntp_associations = parse_ntp_associations(raw.get("ntp_associations", ""))
     chassis_hardware = parse_chassis_hardware(raw.get("chassis_hardware", ""))
     bgp_summary = parse_bgp_summary(raw.get("bgp_summary", ""))
+    system_alarms = parse_system_alarms(raw.get("system_alarms", ""))
+    routing_engine = parse_routing_engine(raw.get("routing_engine", ""))
+    chassis_environment = parse_chassis_environment(raw.get("chassis_environment", ""))
+    system_storage = parse_system_storage(raw.get("system_storage", ""))
+    interfaces_terse = parse_interfaces_terse(raw.get("interfaces_terse", ""))
 
     summary = {
         "collected_at": datetime.utcnow().isoformat() + "Z",
@@ -254,7 +424,17 @@ def parse_all(raw: dict):
         "ntp_associations": ntp_associations,
         "chassis_hardware": chassis_hardware,
         "bgp_summary": bgp_summary,
+        "system_alarms": system_alarms,
+        "routing_engine": routing_engine,
+        "chassis_environment": chassis_environment,
+        "system_storage": system_storage,
+        "interfaces_terse": interfaces_terse,
     }
+
+    engines = routing_engine.get("engines", [])
+    def _max(key):
+        vals = [e[key] for e in engines if e.get(key) is not None]
+        return max(vals) if vals else None
 
     metrics = {
         "uptime_days": uptime.get("uptime_days"),
@@ -266,6 +446,14 @@ def parse_all(raw: dict):
         "bgp_peers_total": bgp_summary.get("peers_total"),
         "bgp_peers_established": bgp_summary.get("peers_established"),
         "bgp_peers_down": bgp_summary.get("peers_down"),
+        "system_alarm_count": system_alarms.get("alarm_count"),
+        "re_cpu_pct": _max("cpu_pct"),
+        "re_memory_pct": _max("memory_pct"),
+        "re_temp_c": _max("temp_c"),
+        "env_fault_count": chassis_environment.get("fault_count"),
+        "storage_max_pct": system_storage.get("max_capacity_pct"),
+        "interfaces_up": interfaces_terse.get("up"),
+        "interfaces_link_down": interfaces_terse.get("link_down"),
     }
 
     issues = evaluate_issues(summary)
