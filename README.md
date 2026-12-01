@@ -152,3 +152,68 @@ sudo systemctl restart juniper-opss-dashboard   # if running under systemd
   unrecoverable; losing the whole directory loses history too).
 - Nothing in this repo sends switch or SMTP credentials anywhere except the
   switch itself and the SMTP server you configured.
+
+## Setup and run
+
+### 1. Clone and install
+```bash
+git clone https://github.com/Mars1908-cpu/juniper-opss-dashboard.git
+cd juniper-opss-dashboard
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. Quick test (foreground)
+```bash
+export JOPS_HOME=$(pwd)/data
+mkdir -p "$JOPS_HOME"
+uvicorn app.main:app --host 0.0.0.0 --port 8001
+```
+Open `http://<server-ip>:8001/` in a browser. Press `Ctrl+C` to stop.
+
+### 3. Run as a service (Linux, systemd)
+```bash
+sudo mkdir -p /opt/juniper-opss-dashboard/data
+sudo cp -r app requirements.txt venv /opt/juniper-opss-dashboard/
+sudo cp juniper-opss-dashboard.service /etc/systemd/system/
+```
+Edit `/etc/systemd/system/juniper-opss-dashboard.service` and make sure:
+- `User=` is a Linux user that exists on the server (check with `id <user>`)
+- `WorkingDirectory`, `ExecStart` and `JOPS_HOME` point to `/opt/juniper-opss-dashboard`
+
+If you use a dedicated user, give it ownership of the folder:
+```bash
+sudo chown -R <user>:<user> /opt/juniper-opss-dashboard
+```
+Then start it:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now juniper-opss-dashboard
+sudo systemctl status juniper-opss-dashboard
+```
+View logs with `journalctl -u juniper-opss-dashboard -f`.
+
+### 4. Firewall
+Allow the port if a firewall is active:
+```bash
+sudo ufw allow 8001/tcp
+```
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `status=217/USER` in `systemctl status` | The `User=` in the service file does not exist on this machine. Set it to a real user. |
+| `502 Bad Gateway` through a proxy | The proxy points at the wrong port. The app listens on 8001. |
+| `cp: cannot stat '...service'` | Check the exact file name with `ls *.service`. |
+| `Author identity unknown` on `git commit` | Run `git config --global user.name` and `user.email`. |
+| `403` on `git push` | Log in with `gh auth login`, then `gh auth setup-git`. |
+
+## Updating
+```bash
+git pull
+source venv/bin/activate
+pip install -r requirements.txt
+sudo systemctl restart juniper-opss-dashboard
+```
